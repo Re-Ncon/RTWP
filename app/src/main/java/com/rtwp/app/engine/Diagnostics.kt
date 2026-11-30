@@ -37,11 +37,14 @@ object Diagnostics {
             val (host, path) = CfDomains.endpoint(d, 2, false)
             val ip = runCatching { Doh.resolve(host).firstOrNull() }.getOrNull()
             if (ip == null) { AppLog.w("CF ${CfDomains.mask(d)}: нет DNS"); continue }
-            try {
-                WsConn.connect(ip, host, path, T).close()
-                AppLog.i("CF ${CfDomains.mask(d)}: ✅ WebSocket работает")
-            } catch (e: Exception) {
-                AppLog.w("CF ${CfDomains.mask(d)}: ❌ ${short(e)}")
+            for (plain in listOf(true, false)) {
+                val mode = if (plain) "http" else "https"
+                try {
+                    (if (plain) WsConn.connectPlain(ip, host, path, T) else WsConn.connect(ip, host, path, T)).close()
+                    AppLog.i("CF ${CfDomains.mask(d)} $mode: ✅ WebSocket работает")
+                } catch (e: Exception) {
+                    AppLog.w("CF ${CfDomains.mask(d)} $mode: ❌ ${short(e)}")
+                }
             }
         }
         AppLog.i("── Диагностика завершена ──")

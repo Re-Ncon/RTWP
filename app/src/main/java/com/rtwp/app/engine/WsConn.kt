@@ -23,7 +23,7 @@ class WsHandshakeException(val code: Int, val location: String, msg: String) : I
  * Подключаемся к конкретному IP, но с SNI/Host = домен — так IP можно брать
  * из DoH, а не из системного DNS.
  */
-class WsConn private constructor(private val sock: SSLSocket) {
+class WsConn private constructor(private val sock: Socket) {
     private val input = DataInputStream(BufferedInputStream(sock.inputStream, 64 * 1024))
     private val output = BufferedOutputStream(sock.outputStream, 64 * 1024)
     private val writeLock = Any()
@@ -49,6 +49,24 @@ class WsConn private constructor(private val sock: SSLSocket) {
         /**
          * @param sni если задан — TLS идёт с этим SNI (domain fronting), а Host остаётся [host].
          */
+        /** ws:// по порту 80 без TLS: нет SNI, по которому режут домены. MTProto внутри и так зашифрован. */
+        fun connectPlain(ip: String, host: String, path: String, timeoutMs: Int): WsConn {
+            val raw = Socket()
+            try {
+                raw.tcpNoDelay = true
+                raw.keepAlive = true
+                raw.connect(InetSocketAddress(InetAddress.getByName(ip), 80), timeoutMs)
+                raw.soTimeout = timeoutMs
+                val ws = WsConn(raw)
+                ws.handshake(host, path)
+                raw.soTimeout = 0
+                return ws
+            } catch (e: Exception) {
+                try { raw.close() } catch (_: Exception) {}
+                throw e
+            }
+        }
+
         fun connect(ip: String, host: String, path: String, timeoutMs: Int, sni: String? = null): WsConn {
             val raw = Socket()
             try {

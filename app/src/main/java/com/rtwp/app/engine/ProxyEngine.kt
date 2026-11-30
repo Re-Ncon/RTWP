@@ -39,6 +39,8 @@ class ProxyEngine(
     private val badSecret = AtomicInteger()
     private val lastAllFailLog = ConcurrentHashMap<String, Long>()
     private val cfFails = AtomicInteger()
+    /** null — ещё не знаем; true — работает ws:// (порт 80); false — только wss://. */
+    @Volatile private var cfPlainMode: Boolean? = null
     @Volatile private var cfFailUntil = 0L
     @Volatile private var lastBadSecretLog = 0L
     private val counter = AtomicInteger()
@@ -257,8 +259,10 @@ class ProxyEngine(
                     AppLog.w("$label $tag: фронтинг — ${e.javaClass.simpleName}")
                 }
             }
-            directFailUntil[tag] = now + DIRECT_COOLDOWN_MS
-            AppLog.w("$label $tag: прямой WS недоступен${if (timedOut) " (таймаут)" else ""}, 60с идём в обход")
+            // Таймаут = адрес закрыт сетью (например, мобильный «белый список») — не дёргаем его 5 минут
+            val pause = if (timedOut) 5 * 60_000L else DIRECT_COOLDOWN_MS
+            directFailUntil[tag] = now + pause
+            AppLog.w("$label $tag: прямой WS недоступен${if (timedOut) " (таймаут)" else ""}, ${pause / 1000}с идём в обход")
         }
 
         // 2) WSS через Cloudflare-домен
@@ -268,20 +272,27 @@ class ProxyEngine(
                 val idx = (start + k) % cfDomains.size
                 val (host, cfPath) = CfDomains.endpoint(cfDomains[idx], dc, isMedia)
                 val ip = Doh.resolve(host).firstOrNull() ?: continue
-                try {
-                    val ws = WsConn.connect(ip, host, cfPath, WS_TIMEOUT)
-                    cfIndex.set(idx)
-                    cfFails.set(0)
-                    AppLog.i("$label $tag → CF ${CfDomains.mask(cfDomains[idx])}")
-                    return Route.Ws(ws)
-                } catch (e: Exception) {
-                    AppLog.w("$label $tag: CF ${CfDomains.mask(cfDomains[idx])} — ${e.message ?: e.javaClass.simpleName}")
+                // Сначала ws:// (порт 80, без SNI), затем wss://. Удачный режим запоминаем.
+                val modes = cfPlainMode?.let { listOf(it) } ?: listOf(true, false)
+                for (plain in modes) {
+                    try {
+                        val ws = if (plain) WsConn.connectPlain(ip, host, cfPath, WS_TIMEOUT)
+                        else WsConn.connect(ip, host, cfPath, WS_TIMEOUT)
+                        cfIndex.set(idx)
+                        cfFails.set(0)
+                        cfPlainMode = plain
+                        AppLog.i("$label $tag → CF ${CfDomains.mask(cfDomains[idx])} (${if (plain) "http" else "https"})")
+                        return Route.Ws(ws)
+                    } catch (e: Exception) {
+                        AppLog.w("$label $tag: CF ${CfDomains.mask(cfDomains[idx])} ${if (plain) "http" else "https"} — ${e.javaClass.simpleName}")
+                    }
                 }
             }
             cfIndex.set((start + 1) % cfDomains.size)
             if (cfFails.incrementAndGet() >= 3) {
                 cfFails.set(0)
                 cfFailUntil = System.currentTimeMillis() + 5 * 60_000L
+                cfPlainMode = null // сеть могла смениться — в следующий раз пробуем оба режима
                 AppLog.w("Cloudflare-домены не отвечают (блокировка?) — пауза 5 мин")
             }
         }
