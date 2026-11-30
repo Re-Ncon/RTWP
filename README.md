@@ -81,7 +81,7 @@ flowchart TD
     F -- нет --> P1["прямой WS на паузу 60 с"]
     B -- нет --> CFQ
     P1 --> CFQ{"Cloudflare включён<br/>и не на паузе?"}
-    CFQ -- да --> CF["kwsN.&lt;домен&gt;/apiws"]
+    CFQ -- да --> CF["kwsN.#lt;домен#gt;/apiws"]
     CF -- ok --> OK
     CF -- "3 неудачи" --> P2["CF на паузу 5 мин"]
     CFQ -- нет --> TCP
