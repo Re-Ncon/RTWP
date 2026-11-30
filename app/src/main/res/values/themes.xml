@@ -7,4 +7,5 @@
     </style>
     <color name="bg">#FF101418</color>
     <color name="brand">#FF2AABEE</color>
+    <color name="icon_bg">#FFFFFFFF</color>
 </resources>

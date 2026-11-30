@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/logo.svg" width="120" alt="RTWP"/>
+<img src="docs/logo.png" width="160" alt="RTWP"/>
 
 # RTWP
 
