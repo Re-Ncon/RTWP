@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Логотип: буквы RTWP. Буквы нарисованы штрихами в безопасной зоне 66dp адаптивной иконки. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group android:translateX="22.4" android:translateY="42.4" android:scaleX="1.13" android:scaleY="1.13">
+        <!-- R -->
+        <path
+            android:strokeColor="#FFFFFFFF"
+            android:strokeWidth="3.6"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M1,20 L1,0 L7,0 C10.5,0 12,2.4 12,5 C12,7.6 10.5,10 7,10 L1,10 M6.5,10 L12,20" />
+        <!-- T -->
+        <path
+            android:strokeColor="#FFFFFFFF"
+            android:strokeWidth="3.6"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M15,0 L27,0 M21,0 L21,20" />
+        <!-- W -->
+        <path
+            android:strokeColor="#FFFFFFFF"
+            android:strokeWidth="3.6"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M29,0 L32.5,20 L36,7 L39.5,20 L43,0" />
+        <!-- P -->
+        <path
+            android:strokeColor="#FFFFFFFF"
+            android:strokeWidth="3.6"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M46,20 L46,0 L51.5,0 C54.8,0 56,2.4 56,5 C56,7.6 54.8,10 51.5,10 L46,10" />
+    </group>
+</vector>
