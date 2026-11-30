@@ -30,6 +30,21 @@ object CfDomains {
         return sb.append(".co.uk").toString().lowercase()
     }
 
+    /** Чистим ввод пользователя: убираем схему, путь и пробелы. */
+    fun normalize(input: String): String =
+        input.trim().lowercase()
+            .removePrefix("https://").removePrefix("http://").removePrefix("wss://").removePrefix("ws://")
+            .substringBefore('/').substringBefore('?').trimEnd('.')
+
+    /**
+     * Хост и путь для подключения через воркер:
+     *  - имя.workers.dev → один хост, DC в параметрах (?dc=N&m=0|1)
+     *  - свой домен      → kwsN.<домен>/apiws (нужен wildcard-маршрут домена на воркер)
+     */
+    fun endpoint(domain: String, dc: Int, isMedia: Boolean): Pair<String, String> =
+        if (domain.endsWith(".workers.dev")) domain to "/apiws?dc=$dc&m=${if (isMedia) 1 else 0}"
+        else "kws$dc.$domain" to "/apiws"
+
     /** Для логов: показываем только половину имени. */
     fun mask(d: String): String {
         val name = d.substringBefore('.')

@@ -1,38 +1,75 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Логотип: буквы RTWP. Буквы нарисованы штрихами в безопасной зоне 66dp адаптивной иконки. -->
+<!-- Логотип RTWP: «R» со стрелкой вверх и оранжевой «схемой». Совпадает с docs/logo.svg. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <group android:translateX="22.4" android:translateY="42.4" android:scaleX="1.13" android:scaleY="1.13">
-        <!-- R -->
+    <group android:pivotX="54" android:pivotY="54" android:scaleX="0.86" android:scaleY="0.86">
+        <!-- стойка -->
         <path
-            android:strokeColor="#FFFFFFFF"
-            android:strokeWidth="3.6"
-            android:strokeLineCap="round"
-            android:strokeLineJoin="round"
-            android:pathData="M1,20 L1,0 L7,0 C10.5,0 12,2.4 12,5 C12,7.6 10.5,10 7,10 L1,10 M6.5,10 L12,20" />
-        <!-- T -->
+            android:pathData="M36,82 L36,30"
+            android:strokeWidth="7.5"
+            android:strokeLineCap="round">
+            <aapt:attr name="android:strokeColor">
+                <gradient android:type="linear"
+                    android:startX="30" android:startY="84" android:endX="74" android:endY="24"
+                    android:startColor="#FF1F6AE6" android:endColor="#FF5CD0FF" />
+            </aapt:attr>
+        </path>
+        <!-- наконечник стрелки -->
         <path
-            android:strokeColor="#FFFFFFFF"
-            android:strokeWidth="3.6"
+            android:pathData="M27,38 L36,26 L45,38"
+            android:strokeColor="#FF5CD0FF"
+            android:strokeWidth="6.5"
             android:strokeLineCap="round"
-            android:strokeLineJoin="round"
-            android:pathData="M15,0 L27,0 M21,0 L21,20" />
-        <!-- W -->
+            android:strokeLineJoin="round" />
+        <!-- чаша -->
         <path
-            android:strokeColor="#FFFFFFFF"
-            android:strokeWidth="3.6"
+            android:pathData="M36,40 L55,40 C65,40 71,46 71,53 C71,60 65,66 55,66 L36,66"
+            android:strokeWidth="7.5"
             android:strokeLineCap="round"
-            android:strokeLineJoin="round"
-            android:pathData="M29,0 L32.5,20 L36,7 L39.5,20 L43,0" />
-        <!-- P -->
+            android:strokeLineJoin="round">
+            <aapt:attr name="android:strokeColor">
+                <gradient android:type="linear"
+                    android:startX="30" android:startY="84" android:endX="74" android:endY="24"
+                    android:startColor="#FF1F6AE6" android:endColor="#FF5CD0FF" />
+            </aapt:attr>
+        </path>
+        <!-- нога-схема -->
         <path
-            android:strokeColor="#FFFFFFFF"
-            android:strokeWidth="3.6"
+            android:pathData="M52,66 L66,80 L80,80"
+            android:strokeWidth="6"
             android:strokeLineCap="round"
-            android:strokeLineJoin="round"
-            android:pathData="M46,20 L46,0 L51.5,0 C54.8,0 56,2.4 56,5 C56,7.6 54.8,10 51.5,10 L46,10" />
+            android:strokeLineJoin="round">
+            <aapt:attr name="android:strokeColor">
+                <gradient android:type="linear"
+                    android:startX="50" android:startY="84" android:endX="86" android:endY="40"
+                    android:startColor="#FFFF6A00" android:endColor="#FFFFB547" />
+            </aapt:attr>
+        </path>
+        <path
+            android:pathData="M71,53 L80,53 L86,45"
+            android:strokeWidth="3.2"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round">
+            <aapt:attr name="android:strokeColor">
+                <gradient android:type="linear"
+                    android:startX="50" android:startY="84" android:endX="86" android:endY="40"
+                    android:startColor="#FFFF6A00" android:endColor="#FFFFB547" />
+            </aapt:attr>
+        </path>
+        <!-- узлы -->
+        <path
+            android:pathData="M86,45 m-3.8,0 a3.8,3.8 0 1,0 7.6,0 a3.8,3.8 0 1,0 -7.6,0"
+            android:fillColor="#FF071E55"
+            android:strokeColor="#FFFFB547"
+            android:strokeWidth="2.4" />
+        <path
+            android:pathData="M80,80 m-3.8,0 a3.8,3.8 0 1,0 7.6,0 a3.8,3.8 0 1,0 -7.6,0"
+            android:fillColor="#FF071E55"
+            android:strokeColor="#FFFF8A2A"
+            android:strokeWidth="2.4" />
     </group>
 </vector>

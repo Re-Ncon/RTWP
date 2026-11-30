@@ -65,6 +65,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rtwp.app.engine.AppLog
+import com.rtwp.app.engine.Diagnostics
 import com.rtwp.app.engine.Level
 import com.rtwp.app.engine.ProxyEngine
 import kotlinx.coroutines.Dispatchers
@@ -114,6 +115,7 @@ fun Screen() {
     var errorsOnly by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var activeConns by remember { mutableIntStateOf(0) }
+    var diagRunning by remember { mutableStateOf(false) }
 
     LaunchedEffect(running) {
         while (running) { activeConns = ProxyEngine.active.get(); delay(1000) }
@@ -264,7 +266,7 @@ fun Screen() {
                         if (useCf) OutlinedTextField(
                             value = cfDomain,
                             onValueChange = { cfDomain = it.trim(); settings.customCfDomain = cfDomain },
-                            label = { Text("Свой CF-домен (необязательно)") },
+                            label = { Text("Свой CF-воркер: имя.workers.dev или домен") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -337,6 +339,18 @@ fun Screen() {
                         }) { Text("Копировать") }
                         OutlinedButton(onClick = { AppLog.clear() }) { Text("Очистить") }
                     }
+                    OutlinedButton(
+                        onClick = {
+                            if (!diagRunning) {
+                                diagRunning = true
+                                Thread {
+                                    try { Diagnostics.run(settings.customCfDomain) } finally { diagRunning = false }
+                                }.start()
+                            }
+                        },
+                        enabled = !diagRunning,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text(if (diagRunning) "Диагностика идёт…" else "Диагностика сети") }
                 }
             }
 

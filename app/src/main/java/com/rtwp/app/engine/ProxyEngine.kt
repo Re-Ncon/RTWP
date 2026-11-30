@@ -37,13 +37,14 @@ class ProxyEngine(
     private val directFailUntil = ConcurrentHashMap<String, Long>()
     private val ipFailUntil = ConcurrentHashMap<String, Long>()
     private val badSecret = AtomicInteger()
+    private val lastAllFailLog = ConcurrentHashMap<String, Long>()
     private val cfFails = AtomicInteger()
     @Volatile private var cfFailUntil = 0L
     @Volatile private var lastBadSecretLog = 0L
     private val counter = AtomicInteger()
     private val cfIndex = AtomicInteger()
     private val cfDomains: List<String> =
-        (listOfNotNull(customCfDomain.trim().lowercase().ifEmpty { null }) + CfDomains.defaults()).distinct()
+        (listOfNotNull(CfDomains.normalize(customCfDomain).ifEmpty { null }) + CfDomains.defaults()).distinct()
 
     @Volatile private var server: ServerSocket? = null
     @Volatile var running = false
@@ -178,7 +179,12 @@ class ProxyEngine(
             client.soTimeout = 0
             route = connect(label, tag, dc, isMedia, isTest)
             if (route == null) {
-                AppLog.e("$label $tag: все маршруты недоступны")
+                val now = System.currentTimeMillis()
+                if (now - (lastAllFailLog[tag] ?: 0L) > 15_000) {
+                    lastAllFailLog[tag] = now
+                    AppLog.e("$tag: все маршруты недоступны — нажми «Диагностика сети»")
+                }
+                Thread.sleep(1500) // не даём Telegram устроить флуд переподключений
                 return
             }
             sockets.add(route)
@@ -260,10 +266,10 @@ class ProxyEngine(
             val start = cfIndex.get()
             for (k in 0 until minOf(3, cfDomains.size)) {
                 val idx = (start + k) % cfDomains.size
-                val host = "kws$dc.${cfDomains[idx]}"
+                val (host, cfPath) = CfDomains.endpoint(cfDomains[idx], dc, isMedia)
                 val ip = Doh.resolve(host).firstOrNull() ?: continue
                 try {
-                    val ws = WsConn.connect(ip, host, "/apiws", WS_TIMEOUT)
+                    val ws = WsConn.connect(ip, host, cfPath, WS_TIMEOUT)
                     cfIndex.set(idx)
                     cfFails.set(0)
                     AppLog.i("$label $tag → CF ${CfDomains.mask(cfDomains[idx])}")

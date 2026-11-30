@@ -44,6 +44,8 @@ class WsConn private constructor(private val sock: SSLSocket) {
             javax.net.ssl.SSLContext.getInstance("TLS").apply { init(null, arrayOf(tm), null) }.socketFactory
         }
 
+        fun insecureFactory(): SSLSocketFactory = trustAll
+
         /**
          * @param sni если задан — TLS идёт с этим SNI (domain fronting), а Host остаётся [host].
          */
