@@ -1,4 +1,4 @@
-import java.util.Properties
+﻿import java.util.Properties
 
 plugins {
     id("com.android.application")
@@ -19,8 +19,8 @@ android {
         applicationId = "com.rtwp.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.3.0"
+        versionCode = 8
+        versionName = "0.3.1"
         buildConfigField("String", "GITHUB_REPO", "\"${property("rtwp.repo")}\"")
     }
 

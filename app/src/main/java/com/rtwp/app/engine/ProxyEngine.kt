@@ -39,11 +39,13 @@ class ProxyEngine(
     private val badSecret = AtomicInteger()
     private val lastAllFailLog = ConcurrentHashMap<String, Long>()
     private val cfFails = AtomicInteger()
-    /** null — ещё не знаем; true — работает ws:// (порт 80); false — только wss://. */
-    @Volatile private var cfPlainMode: Boolean? = null
+    /** Подобранный способ подключения к Cloudflare для текущей сети; null — ещё не знаем. */
+    @Volatile private var cfMode: CfMode? = null
+    @Volatile private var probing = false
     @Volatile private var cfFailUntil = 0L
     @Volatile private var lastBadSecretLog = 0L
     private val counter = AtomicInteger()
+    val activeCount = AtomicInteger()
     private val cfIndex = AtomicInteger()
     private val cfDomains: List<String> =
         (listOfNotNull(CfDomains.normalize(customCfDomain).ifEmpty { null }) + CfDomains.defaults()).distinct()
@@ -53,9 +55,26 @@ class ProxyEngine(
         private set
 
     companion object {
-        val active = AtomicInteger()
+        /** Текущий запущенный движок — для счётчика соединений в UI. */
+        @Volatile var current: ProxyEngine? = null
+        fun activeConnections(): Int = current?.activeCount?.get() ?: 0
+
+        /** Коротко и по-человечески: на каком этапе отвалилось. */
+        fun brief(e: Throwable): String {
+            val m = e.message.orEmpty()
+            return when {
+                m.contains("failed to connect") || e is java.net.ConnectException -> "не подключается (порт закрыт)"
+                m.contains("Read timed out") -> "подключилось, но ответа нет (DPI?)"
+                e is java.net.SocketTimeoutException -> "таймаут"
+                e is java.io.EOFException || m.contains("closed") -> "соединение оборвали"
+                e is javax.net.ssl.SSLException -> "ошибка TLS"
+                else -> e.javaClass.simpleName + (if (m.isNotEmpty()) ": " + m.take(50) else "")
+            }
+        }
 
         private const val WS_TIMEOUT = 5000
+        /** Прямой путь: быстро сдаёмся, чтобы Telegram не оборвал соединение раньше, чем дойдём до обхода. */
+        private const val DIRECT_TIMEOUT = 3000
         private const val DIRECT_COOLDOWN_MS = 60_000L
         private const val FALLBACK_WS_IP = "149.154.167.220"
         private const val FRONTING_SNI = "sprinthost.ru"
@@ -73,10 +92,12 @@ class ProxyEngine(
         ss.bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 128)
         server = ss
         running = true
+        current = this
         thread(name = "rtwp-accept", isDaemon = true) { acceptLoop(ss) }
         AppLog.i("Прокси запущен: 127.0.0.1:$port" + if (useCloudflare) " (CF-резерв: ${cfDomains.size} доменов)" else "")
         // Прогреваем DoH для основных DC, чтобы первое подключение было быстрым
         exec.execute { for (d in listOf(2, 4)) Doh.resolve("kws$d.web.telegram.org") }
+        if (useCloudflare) startProbe()
     }
 
     fun stop() {
@@ -85,7 +106,7 @@ class ProxyEngine(
         sockets.forEach { try { it.close() } catch (_: Exception) {} }
         sockets.clear()
         exec.shutdownNow()
-        active.set(0)
+        if (current === this) current = null
         AppLog.i("Прокси остановлен")
     }
 
@@ -105,6 +126,56 @@ class ProxyEngine(
 
     // ------------------------------------------------------------------
 
+    private fun openCf(mode: CfMode, ip: String, host: String, path: String, timeout: Int): WsConn =
+        if (mode.plain) WsConn.connectPlain(ip, host, path, timeout, mode.desync)
+        else WsConn.connect(ip, host, path, timeout, desync = mode.desync)
+
+    /**
+     * Автоподбор: перебираем способы на первых доменах и запоминаем первый рабочий.
+     * Запускается при старте, после смены сети и когда способ перестал работать.
+     */
+    fun startProbe() {
+        if (probing || !running) return
+        probing = true
+        exec.execute {
+            try {
+                AppLog.i("Подбираю способ обхода для этой сети…")
+                for (mode in CfMode.ALL) {
+                    if (!running) return@execute
+                    for (d in cfDomains.take(2)) {
+                        val (host, path) = CfDomains.endpoint(d, 2, false)
+                        val ip = Doh.resolve(host).firstOrNull() ?: continue
+                        try {
+                            val ok = MtprotoPing.check(openCf(mode, ip, host, path, 4000))
+                            if (!ok) throw java.io.IOException("соединение есть, но данные не ходят")
+                            cfMode = mode
+                            cfFailUntil = 0
+                            AppLog.i("Способ найден: Cloudflare $mode ✅")
+                            return@execute
+                        } catch (e: Exception) {
+                            AppLog.d("проба $mode ${CfDomains.mask(d)}: ${brief(e)}")
+                        }
+                    }
+                }
+                AppLog.e("Ни один способ обхода через Cloudflare не сработал в этой сети")
+            } finally {
+                probing = false
+            }
+        }
+    }
+
+    /** Сеть сменилась (Wi-Fi ↔ мобильный): сбрасываем всё, что знали о блокировках, и подбираем заново. */
+    fun onNetworkChanged() {
+        if (!running) return
+        directFailUntil.clear()
+        ipFailUntil.clear()
+        cfFailUntil = 0
+        cfMode = null
+        Doh.clearCache()
+        AppLog.i("Сеть сменилась — заново проверяю маршруты")
+        if (useCloudflare) startProbe()
+    }
+
     private sealed class Route : Closeable {
         class Ws(val ws: WsConn) : Route() { override fun close() = ws.close() }
         class Tcp(val s: Socket) : Route() { override fun close() = try { s.close() } catch (_: Exception) {} }
@@ -113,7 +184,7 @@ class ProxyEngine(
     private fun handle(client: Socket) {
         val label = "#${counter.incrementAndGet()}"
         sockets.add(client)
-        active.incrementAndGet()
+        activeCount.incrementAndGet()
         var route: Route? = null
         try {
             client.tcpNoDelay = true
@@ -204,7 +275,7 @@ class ProxyEngine(
             route?.let { it.close(); sockets.remove(it) }
             try { client.close() } catch (_: Exception) {}
             sockets.remove(client)
-            active.decrementAndGet()
+            activeCount.decrementAndGet()
         }
     }
 
@@ -231,9 +302,9 @@ class ProxyEngine(
                 else doh + FALLBACK_WS_IP).distinct()
                     .filter { (ipFailUntil[it] ?: 0L) < System.currentTimeMillis() }
                 for (ip in ips) {
-                    if (attempts++ >= 3) break@loop
+                    if (attempts++ >= 2) break@loop
                     try {
-                        val ws = WsConn.connect(ip, domain, path, WS_TIMEOUT)
+                        val ws = WsConn.connect(ip, domain, path, DIRECT_TIMEOUT)
                         AppLog.i("$label $tag → WS $domain ($ip)")
                         return Route.Ws(ws)
                     } catch (e: WsHandshakeException) {
@@ -244,19 +315,20 @@ class ProxyEngine(
                         ipFailUntil[ip] = System.currentTimeMillis() + 10 * 60_000L
                         timedOut = true
                     } catch (e: Exception) {
-                        AppLog.w("$label $tag: $domain ($ip) — ${e.javaClass.simpleName}")
+                        AppLog.w("$label $tag: $domain ($ip) — ${brief(e)}")
                     }
                 }
             }
             // 1b) Фронтинг: тот же фронт Telegram, но SNI чужого домена (если режут SNI kws*)
-            if (dc == 2 || dc == 4 || dc == 203) {
+            // Если IP не отвечает вовсе — фронтинг на тот же IP тоже не поможет, не тратим время
+            if (!timedOut && (dc == 2 || dc == 4 || dc == 203)) {
                 val domain = wsDomains(dc, isMedia).first()
                 try {
                     val ws = WsConn.connect(FALLBACK_WS_IP, domain, path, WS_TIMEOUT, sni = FRONTING_SNI)
                     AppLog.i("$label $tag → WS $domain (фронтинг)")
                     return Route.Ws(ws)
                 } catch (e: Exception) {
-                    AppLog.w("$label $tag: фронтинг — ${e.javaClass.simpleName}")
+                    AppLog.w("$label $tag: фронтинг — ${brief(e)}")
                 }
             }
             // Таймаут = адрес закрыт сетью (например, мобильный «белый список») — не дёргаем его 5 минут
@@ -265,35 +337,31 @@ class ProxyEngine(
             AppLog.w("$label $tag: прямой WS недоступен${if (timedOut) " (таймаут)" else ""}, ${pause / 1000}с идём в обход")
         }
 
-        // 2) WSS через Cloudflare-домен
+        // 2) WS через Cloudflare-домен: способ (http/https + приём обхода DPI) подбирается автоматически
         if (useCloudflare && !isTest && cfDomains.isNotEmpty() && cfFailUntil < System.currentTimeMillis()) {
+            val mode = cfMode ?: CfMode.ALL.first()
             val start = cfIndex.get()
             for (k in 0 until minOf(3, cfDomains.size)) {
                 val idx = (start + k) % cfDomains.size
                 val (host, cfPath) = CfDomains.endpoint(cfDomains[idx], dc, isMedia)
                 val ip = Doh.resolve(host).firstOrNull() ?: continue
-                // Сначала ws:// (порт 80, без SNI), затем wss://. Удачный режим запоминаем.
-                val modes = cfPlainMode?.let { listOf(it) } ?: listOf(true, false)
-                for (plain in modes) {
-                    try {
-                        val ws = if (plain) WsConn.connectPlain(ip, host, cfPath, WS_TIMEOUT)
-                        else WsConn.connect(ip, host, cfPath, WS_TIMEOUT)
-                        cfIndex.set(idx)
-                        cfFails.set(0)
-                        cfPlainMode = plain
-                        AppLog.i("$label $tag → CF ${CfDomains.mask(cfDomains[idx])} (${if (plain) "http" else "https"})")
-                        return Route.Ws(ws)
-                    } catch (e: Exception) {
-                        AppLog.w("$label $tag: CF ${CfDomains.mask(cfDomains[idx])} ${if (plain) "http" else "https"} — ${e.javaClass.simpleName}")
-                    }
+                try {
+                    val ws = openCf(mode, ip, host, cfPath, WS_TIMEOUT)
+                    cfIndex.set(idx)
+                    cfFails.set(0)
+                    AppLog.i("$label $tag → CF ${CfDomains.mask(cfDomains[idx])} ($mode)")
+                    return Route.Ws(ws)
+                } catch (e: Exception) {
+                    AppLog.w("$label $tag: CF ${CfDomains.mask(cfDomains[idx])} $mode — ${brief(e)}")
                 }
             }
             cfIndex.set((start + 1) % cfDomains.size)
             if (cfFails.incrementAndGet() >= 3) {
                 cfFails.set(0)
-                cfFailUntil = System.currentTimeMillis() + 5 * 60_000L
-                cfPlainMode = null // сеть могла смениться — в следующий раз пробуем оба режима
-                AppLog.w("Cloudflare-домены не отвечают (блокировка?) — пауза 5 мин")
+                cfFailUntil = System.currentTimeMillis() + 2 * 60_000L
+                cfMode = null
+                AppLog.w("Cloudflare: способ $mode перестал работать — подбираю заново")
+                startProbe()
             }
         }
 
@@ -308,7 +376,7 @@ class ProxyEngine(
             Route.Tcp(s)
         } catch (e: Exception) {
             ipFailUntil[ip] = System.currentTimeMillis() + 5 * 60_000L
-            AppLog.w("$label $tag: TCP $ip — ${e.javaClass.simpleName}, пауза 5 мин")
+            AppLog.w("$label $tag: TCP $ip — ${brief(e)}, пауза 5 мин")
             null
         }
     }

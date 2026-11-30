@@ -5,13 +5,13 @@ import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.security.SecureRandom
-import javax.net.ssl.HttpsURLConnection
-import javax.net.ssl.SNIHostName
-import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocketFactory
 
 class WsHandshakeException(val code: Int, val location: String, msg: String) : IOException(msg) {
@@ -19,13 +19,14 @@ class WsHandshakeException(val code: Int, val location: String, msg: String) : I
 }
 
 /**
- * Минимальный WebSocket-клиент (RFC 6455) поверх TLS.
+ * Минимальный WebSocket-клиент (RFC 6455) поверх TLS или обычного TCP.
  * Подключаемся к конкретному IP, но с SNI/Host = домен — так IP можно брать
- * из DoH, а не из системного DNS.
+ * из DoH, а не из системного DNS. TLS идёт через [TlsConn], который режет
+ * ClientHello, чтобы DPI не видел имя сайта.
  */
-class WsConn private constructor(private val sock: Socket) {
-    private val input = DataInputStream(BufferedInputStream(sock.inputStream, 64 * 1024))
-    private val output = BufferedOutputStream(sock.outputStream, 64 * 1024)
+class WsConn private constructor(private val sock: Socket, inStream: InputStream, private val rawOut: OutputStream) {
+    private val input = DataInputStream(BufferedInputStream(inStream, 64 * 1024))
+    private val output = BufferedOutputStream(rawOut, 64 * 1024)
     private val writeLock = Any()
     @Volatile var closed = false
         private set
@@ -35,30 +36,32 @@ class WsConn private constructor(private val sock: Socket) {
         private val rnd = SecureRandom()
 
         /** Для фронтинга сертификат не проверяем: MTProto внутри и так зашифрован до Telegram. */
-        private val trustAll: SSLSocketFactory by lazy {
+        private val trustAllCtx: SSLContext by lazy {
             val tm = object : javax.net.ssl.X509TrustManager {
                 override fun checkClientTrusted(c: Array<java.security.cert.X509Certificate>?, a: String?) {}
                 override fun checkServerTrusted(c: Array<java.security.cert.X509Certificate>?, a: String?) {}
                 override fun getAcceptedIssuers(): Array<java.security.cert.X509Certificate> = arrayOf()
             }
-            javax.net.ssl.SSLContext.getInstance("TLS").apply { init(null, arrayOf(tm), null) }.socketFactory
+            SSLContext.getInstance("TLS").apply { init(null, arrayOf(tm), null) }
         }
 
-        fun insecureFactory(): SSLSocketFactory = trustAll
+        fun insecureFactory(): SSLSocketFactory = trustAllCtx.socketFactory
 
-        /**
-         * @param sni если задан — TLS идёт с этим SNI (domain fronting), а Host остаётся [host].
-         */
-        /** ws:// по порту 80 без TLS: нет SNI, по которому режут домены. MTProto внутри и так зашифрован. */
-        fun connectPlain(ip: String, host: String, path: String, timeoutMs: Int): WsConn {
+        private fun openRaw(ip: String, port: Int, timeoutMs: Int): Socket {
             val raw = Socket()
+            raw.tcpNoDelay = true
+            raw.keepAlive = true
+            raw.connect(InetSocketAddress(InetAddress.getByName(ip), port), timeoutMs)
+            raw.soTimeout = timeoutMs
+            return raw
+        }
+
+        /** ws:// по порту 80 без TLS. Заголовок Host режем на два TCP-пакета, чтобы DPI его не узнал. */
+        fun connectPlain(ip: String, host: String, path: String, timeoutMs: Int, desync: Desync? = null): WsConn {
+            val raw = openRaw(ip, 80, timeoutMs)
             try {
-                raw.tcpNoDelay = true
-                raw.keepAlive = true
-                raw.connect(InetSocketAddress(InetAddress.getByName(ip), 80), timeoutMs)
-                raw.soTimeout = timeoutMs
-                val ws = WsConn(raw)
-                ws.handshake(host, path)
+                val ws = WsConn(raw, raw.getInputStream(), raw.getOutputStream())
+                ws.handshake(host, path, desync)
                 raw.soTimeout = 0
                 return ws
             } catch (e: Exception) {
@@ -67,27 +70,22 @@ class WsConn private constructor(private val sock: Socket) {
             }
         }
 
-        fun connect(ip: String, host: String, path: String, timeoutMs: Int, sni: String? = null): WsConn {
-            val raw = Socket()
+        /**
+         * wss:// по порту 443.
+         * @param sni если задан — TLS идёт с этим SNI (domain fronting, без проверки сертификата), а Host остаётся [host].
+         */
+        fun connect(
+            ip: String, host: String, path: String, timeoutMs: Int,
+            sni: String? = null, desync: Desync? = Desync.SPLIT,
+        ): WsConn {
+            val raw = openRaw(ip, 443, timeoutMs)
             try {
-                raw.tcpNoDelay = true
-                raw.keepAlive = true
-                raw.connect(InetSocketAddress(InetAddress.getByName(ip), 443), timeoutMs)
-                val tlsName = sni ?: host
-                val factory = if (sni != null) trustAll else SSLSocketFactory.getDefault() as SSLSocketFactory
-                val ssl = factory.createSocket(raw, tlsName, 443, true) as SSLSocket
-                val p = ssl.sslParameters
-                p.serverNames = listOf(SNIHostName(tlsName))
-                ssl.sslParameters = p
-                ssl.soTimeout = timeoutMs
-                ssl.startHandshake()
-                if (sni == null && !HttpsURLConnection.getDefaultHostnameVerifier().verify(host, ssl.session)) {
-                    ssl.close()
-                    throw IOException("TLS: сертификат не для $host")
-                }
-                val ws = WsConn(ssl)
-                ws.handshake(host, path)
-                ssl.soTimeout = 0
+                val ctx = if (sni != null) trustAllCtx else SSLContext.getDefault()
+                val tls = TlsConn(raw, sni ?: host, if (sni == null) host else null, ctx, desync)
+                tls.handshake()
+                val ws = WsConn(raw, tls.input, tls.output)
+                ws.handshake(host, path, null)
+                raw.soTimeout = 0
                 return ws
             } catch (e: Exception) {
                 try { raw.close() } catch (_: Exception) {}
@@ -96,18 +94,26 @@ class WsConn private constructor(private val sock: Socket) {
         }
     }
 
-    private fun handshake(host: String, path: String) {
+    /** @param desync не null — открытый HTTP: Host в смешанном регистре и разрез посреди домена. */
+    private fun handshake(host: String, path: String, desync: Desync?) {
         val keyBytes = ByteArray(16).also { rnd.nextBytes(it) }
         val key = Base64.encodeToString(keyBytes, Base64.NO_WRAP)
+        val hostHeader = if (desync != null) "hOsT: " else "Host: "
         val req = "GET $path HTTP/1.1\r\n" +
-            "Host: $host\r\n" +
+            hostHeader + host + "\r\n" +
             "Upgrade: websocket\r\n" +
             "Connection: Upgrade\r\n" +
             "Sec-WebSocket-Key: $key\r\n" +
             "Sec-WebSocket-Version: 13\r\n" +
             "Sec-WebSocket-Protocol: binary\r\n\r\n"
-        output.write(req.toByteArray(Charsets.US_ASCII))
-        output.flush()
+        val bytes = req.toByteArray(Charsets.US_ASCII)
+        if (desync != null) {
+            val cut = req.indexOf(hostHeader) + hostHeader.length + minOf(3, host.length / 2)
+            desync.write(sock, rawOut, bytes, cut)
+        } else {
+            output.write(bytes)
+            output.flush()
+        }
 
         val head = StringBuilder()
         var matched = 0
@@ -130,6 +136,9 @@ class WsConn private constructor(private val sock: Socket) {
     }
 
     fun send(data: ByteArray) = sendBatch(listOf(data))
+
+    /** Таймаут чтения (мс); 0 — без таймаута. */
+    fun setReadTimeout(ms: Int) { sock.soTimeout = ms }
 
     fun sendBatch(parts: List<ByteArray>) {
         synchronized(writeLock) {

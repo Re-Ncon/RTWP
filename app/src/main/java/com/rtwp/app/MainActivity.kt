@@ -118,7 +118,7 @@ fun Screen() {
     var diagRunning by remember { mutableStateOf(false) }
 
     LaunchedEffect(running) {
-        while (running) { activeConns = ProxyEngine.active.get(); delay(1000) }
+        while (running) { activeConns = ProxyEngine.activeConnections(); delay(1000) }
         activeConns = 0
     }
 
